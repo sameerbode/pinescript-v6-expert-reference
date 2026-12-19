@@ -1,0 +1,897 @@
+//@version=6
+// =============================================================================
+// Pine Script v6 Examples - Senior Engineer Patterns
+// =============================================================================
+
+// =============================================================================
+// EXAMPLE 1: Modern Indicator with Enums, UDTs, Methods, and Dynamic Requests
+// =============================================================================
+indicator("Modern MTF Trend Analyzer", overlay=true, max_lines_count=500, max_labels_count=200)
+
+// --- Enums for type safety ---
+enum TrendDirection
+    BULLISH = "Bullish 📈"
+    BEARISH = "Bearish 📉"
+    NEUTRAL = "Neutral ↔️"
+
+enum SignalQuality
+    STRONG = "Strong ✅"
+    WEAK = "Weak ⚠️"
+    NONE = "None ❌"
+
+// --- User-Defined Type for Trend State ---
+type TrendState
+    TrendDirection direction
+    SignalQuality quality
+    float adxValue
+    float rsiValue
+    int htfTimeframe
+    
+    // Method to check if trend is tradeable
+    method isTradeable(TrendState this) =>
+        this.direction != TrendDirection.NEUTRAL and this.quality == SignalQuality.STRONG
+    
+    // Method to get description
+    method describe(TrendState this) =>
+        this.direction + " | " + this.quality + " | ADX: " + str.tostring(this.adxValue, "#.##")
+
+// --- Inputs ---
+grp_general = "General Settings"
+srcInput = input.source(close, "Source", group=grp_general)
+lenInput = input.int(14, "Length", minval=2, group=grp_general)
+
+grp_htf = "Higher Timeframe"
+htfInput = input.timeframe("4H", "HTF Timeframe", group=grp_htf)
+useHTF = input.bool(true, "Use HTF Filter", group=grp_htf)
+
+grp_visual = "Visuals"
+showLabels = input.bool(true, "Show Trend Labels", group=grp_visual)
+showLines = input.bool(true, "Show Trend Lines", group=grp_visual)
+
+// --- Constants ---
+const float ADX_THRESHOLD = 25.0
+const float RSI_OVERBOUGHT = 70.0
+const float RSI_OVERSOLD = 30.0
+
+// --- HTF Data Request (Dynamic - v6 default) ---
+[htfOpen, htfHigh, htfLow, htfClose] = request.security(
+    syminfo.tickerid, htfInput, [open, high, low, close],
+    lookahead=barmerge.lookahead_off, gaps=barmerge.gaps_off
+)
+
+// --- Calculations ---
+// LTF Indicators
+float ltfRsi = ta.rsi(srcInput, lenInput)
+float ltfAdx = ta.adx(lenInput)
+[ltfDiPlus, ltfDiMinus] = ta.dmi(lenInput, lenInput)
+
+// HTF Indicators
+float htfRsi = ta.rsi(htfClose, lenInput)
+float htfAdx = ta.adx(htfClose, lenInput)
+[htfDiPlus, htfDiMinus] = ta.dmi(htfClose, lenInput)
+
+// --- Trend Analysis Function ---
+//@function Analyzes trend state for given data
+//@param src Source series
+//@param high High series
+//@param low Low series
+//@param close Close series
+//@param len Length
+//@param tf Timeframe identifier
+//@returns TrendState object
+analyzeTrend(float src, float high, float low, float close, int len, int tf) =>
+    float rsi = ta.rsi(src, len)
+    float adx = ta.adx(close, len)
+    [diPlus, diMinus] = ta.dmi(len, len)
+    
+    TrendDirection dir = TrendDirection.NEUTRAL
+    SignalQuality qual = SignalQuality.NONE
+    
+    if adx > ADX_THRESHOLD
+        if diPlus > diMinus
+            dir := TrendDirection.BULLISH
+        else
+            dir := TrendDirection.BEARISH
+        
+        if adx > 40
+            qual := SignalQuality.STRONG
+        else
+            qual := SignalQuality.WEAK
+    
+    TrendState.new(direction=dir, quality=qual, adxValue=adx, rsiValue=rsi, htfTimeframe=tf)
+
+// --- Analyze Both Timeframes ---
+TrendState ltfState = analyzeTrend(srcInput, high, low, close, lenInput, timeframe.multiplier)
+TrendState htfState = useHTF ? analyzeTrend(htfClose, htfHigh, htfLow, htfClose, lenInput, 
+    str.tonumber(str.split(htfInput, "H")[0]) * 60) : TrendState.new()
+
+// --- Combined Signal ---
+bool longSignal = ltfState.isTradeable() and (not useHTF or htfState.direction == TrendDirection.BULLISH)
+bool shortSignal = ltfState.isTradeable() and ltfState.direction == TrendDirection.BEARISH and 
+                   (not useHTF or htfState.direction == TrendDirection.BEARISH)
+
+// --- Visuals ---
+// Background color for trend
+bgcolor(ltfState.direction == TrendDirection.BULLISH ? color.new(color.green, 90) :
+        ltfState.direction == TrendDirection.BEARISH ? color.new(color.red, 90) : na,
+        title="Trend Background")
+
+// Trend labels
+if showLabels and barstate.isconfirmed
+    var label trendLabel = na
+    if ta.change(ltfState.direction) != 0
+        label.delete(trendLabel)
+        string txt = "LTF: " + ltfState.describe() + "\nHTF: " + htfState.describe()
+        trendLabel := label.new(bar_index, high, txt, 
+            color=ltfState.direction == TrendDirection.BULLISH ? color.green : color.red,
+            style=label.style_label_up, size=size.normal, textcolor=color.white)
+
+// Signal markers
+plotshape(longSignal and barstate.isconfirmed, "Long", shape.triangleup, location.belowbar, color.green, size=size.small)
+plotshape(shortSignal and barstate.isconfirmed, "Short", shape.triangledown, location.abovebar, color.red, size=size.small)
+
+// Trend lines (using chart.points)
+if showLines and barstate.isconfirmed
+    var line trendLine = na
+    if ta.change(ltfState.direction) != 0
+        line.delete(trendLine)
+        chart.point start = chart.point.from_index(bar_index - 1, hl2[1])
+        chart.point end = chart.point.now(hl2)
+        trendLine := line.new(start, end, 
+            color=ltfState.direction == TrendDirection.BULLISH ? color.green : color.red,
+            style=line.style_dashed, width=2, extend=extend.right)
+
+// --- Plots ---
+plot(ltfRsi, "LTF RSI", color.blue, display=display.pane)
+plot(ltfAdx, "LTF ADX", color.orange, display=display.pane)
+hline(ADX_THRESHOLD, "ADX Threshold", color.gray, hline.style_dashed)
+hline(RSI_OVERBOUGHT, "RSI OB", color.red, hline.style_dashed)
+hline(RSI_OVERSOLD, "RSI OS", color.green, hline.style_dashed)
+
+// --- Alerts ---
+alertcondition(longSignal, "Long Signal", "LTF " + ltfState.direction + " + HTF aligned")
+alertcondition(shortSignal, "Short Signal", "LTF " + ltfState.direction + " + HTF aligned")
+
+// =============================================================================
+// EXAMPLE 2: Advanced Strategy with Trade Management UDT
+// =============================================================================
+strategy("Advanced Trend Strategy v6", overlay=true, 
+    initial_capital=10000, currency=currency.USD,
+    commission_type=strategy.commission.percent, commission_value=0.1,
+    default_qty_type=strategy.percent_of_equity, default_qty_value=5,
+    margin_long=100, margin_short=100,
+    calc_on_every_tick=false, calc_on_order_fills=false)
+
+// --- Trade Plan UDT ---
+type TradePlan
+    string id
+    string direction
+    float entryPrice
+    float stopLoss
+    float takeProfit
+    float trailPrice
+    float trailOffset
+    float qty
+    int entryBar
+    int entryTime
+    bool active
+    
+    method updateTrailing(TradePlan this, float currentPrice) =>
+        if this.direction == "long" and currentPrice > this.trailPrice
+            this.trailPrice := currentPrice
+        else if this.direction == "short" and currentPrice < this.trailPrice
+            this.trailPrice := currentPrice
+    
+    method checkExit(TradePlan this, float high, float low, float close) =>
+        bool shouldExit = false
+        string exitReason = ""
+        
+        if this.direction == "long"
+            if low <= this.stopLoss
+                shouldExit := true
+                exitReason := "SL"
+            else if high >= this.takeProfit
+                shouldExit := true
+                exitReason := "TP"
+            else if this.trailPrice > na and close <= this.trailPrice - this.trailOffset
+                shouldExit := true
+                exitReason := "Trail"
+        else
+            if high >= this.stopLoss
+                shouldExit := true
+                exitReason := "SL"
+            else if low <= this.takeProfit
+                shouldExit := true
+                exitReason := "TP"
+            else if this.trailPrice > na and close >= this.trailPrice + this.trailOffset
+                shouldExit := true
+                exitReason := "Trail"
+        
+        [shouldExit, exitReason]
+
+// --- Inputs ---
+lenInput = input.int(20, "Trend Length")
+multInput = input.float(2.0, "ATR Multiplier")
+riskInput = input.float(2.0, "Risk %", minval=0.1, maxval=10.0)
+useTrail = input.bool(true, "Use Trailing Stop")
+
+// --- Indicators ---
+float atr = ta.atr(14)
+[supertrend, direction] = ta.supertrend(multInput, 10)
+float trend = direction < 0 ? 1 : -1  // 1 = up, -1 = down
+
+// --- State ---
+var array<TradePlan> activeTrades = array.new<TradePlan>()
+var int tradeCounter = 0
+
+// --- Position Sizing ---
+float calcQty(float entry, float sl) =>
+    float riskAmt = strategy.equity * (riskInput / 100)
+    float riskPerUnit = math.abs(entry - sl)
+    riskPerUnit > 0 ? riskAmt / riskPerUnit : 0
+
+// --- Entry Logic ---
+bool longCond = trend == 1 and trend[1] == -1
+bool shortCond = trend == -1 and trend[1] == 1
+
+if longCond and strategy.position_size <= 0
+    tradeCounter += 1
+    float entry = close
+    float sl = entry - atr * multInput
+    float tp = entry + atr * multInput * 2
+    float qty = calcQty(entry, sl)
+    
+    if qty > 0
+        TradePlan plan = TradePlan.new(
+            id = "L_" + str.tostring(tradeCounter),
+            direction = "long",
+            entryPrice = entry,
+            stopLoss = sl,
+            takeProfit = tp,
+            trailPrice = entry,
+            trailOffset = atr * multInput,
+            qty = qty,
+            entryBar = bar_index,
+            entryTime = time,
+            active = true
+        )
+        activeTrades.push(plan)
+        strategy.entry(plan.id, strategy.long, qty=qty)
+
+if shortCond and strategy.position_size >= 0
+    tradeCounter += 1
+    float entry = close
+    float sl = entry + atr * multInput
+    float tp = entry - atr * multInput * 2
+    float qty = calcQty(entry, sl)
+    
+    if qty > 0
+        TradePlan plan = TradePlan.new(
+            id = "S_" + str.tostring(tradeCounter),
+            direction = "short",
+            entryPrice = entry,
+            stopLoss = sl,
+            takeProfit = tp,
+            trailPrice = entry,
+            trailOffset = atr * multInput,
+            qty = qty,
+            entryBar = bar_index,
+            entryTime = time,
+            active = true
+        )
+        activeTrades.push(plan)
+        strategy.entry(plan.id, strategy.short, qty=qty)
+
+// --- Trade Management (runs every bar) ---
+for [i, plan] in activeTrades
+    if plan.active
+        plan.updateTrailing(close)
+        [shouldExit, reason] = plan.checkExit(high, low, close)
+        
+        if shouldExit
+            strategy.close(plan.id, comment=plan.id + "_" + reason)
+            plan.active := false
+            
+            // Alert with details
+            alert("EXIT " + plan.direction.toUpperCase() + " " + plan.id + 
+                  " | Reason: " + reason + 
+                  " | Entry: " + str.tostring(plan.entryPrice, format.mintick) +
+                  " | Exit: " + str.tostring(close, format.mintick) +
+                  " | P&L: " + str.tostring(strategy.closedtrades.profit(strategy.closedtrades - 1), format.mintick),
+                  alert.freq_once_per_bar_close)
+
+// Cleanup inactive trades (keep last 50)
+if activeTrades.size() > 50
+    activeTrades.remove(0)
+
+// --- Visuals ---
+plot(supertrend, "SuperTrend", trend == 1 ? color.green : color.red, 2)
+plotshape(longCond, "Long Entry", shape.triangleup, location.belowbar, color.green, size=size.small)
+plotshape(shortCond, "Short Entry", shape.triangledown, location.abovebar, color.red, size=size.small)
+
+// Draw active trade levels
+for plan in activeTrades
+    if plan.active
+        var line slLine = na
+        var line tpLine = na
+        // Update or create lines
+        // (In practice, manage line IDs in the UDT)
+
+// =============================================================================
+// EXAMPLE 3: Library with Modern v6 Features
+// =============================================================================
+// Save as separate file: "ModernLib.pine"
+//@version=6
+//@description "Modern Pine Script v6 Utility Library"
+library("ModernLib", overlay=true)
+
+// --- Export UDTs ---
+export type MarketData
+    float open
+    float high
+    float low
+    float close
+    float volume
+    int time
+
+export type IndicatorResult
+    float value
+    float upper
+    float lower
+    string signal
+
+// --- Export Enums ---
+export enum SignalType
+    BUY = "Buy"
+    SELL = "Sell"
+    HOLD = "Hold"
+
+export enum VolatilityRegime
+    LOW = "Low Volatility"
+    NORMAL = "Normal Volatility"
+    HIGH = "High Volatility"
+
+// --- Export Constants ---
+export const float DEFAULT_ATR_MULT = 2.0
+export const int DEFAULT_LOOKBACK = 20
+
+// --- Export Functions ---
+
+//@function Calculates ATR-based bands
+//@param src Source series
+//@param len Length
+//@param mult ATR multiplier
+//@returns IndicatorResult with bands and signal
+export bollingerBands(float src, int len, float mult) =>
+    float basis = ta.sma(src, len)
+    float dev = ta.stdev(src, len) * mult
+    float upper = basis + dev
+    float lower = basis - dev
+    
+    SignalType sig = SignalType.HOLD
+    if src > upper
+        sig := SignalType.SELL
+    else if src < lower
+        sig := SignalType.BUY
+    
+    IndicatorResult.new(value=basis, upper=upper, lower=lower, signal=sig)
+
+//@function Detects volatility regime using ATR percentile
+//@param len Lookback length
+//@returns VolatilityRegime enum
+export detectVolatilityRegime(int len) =>
+    float atr = ta.atr(len)
+    float atrPct = ta.percentrank(atr, len * 5)
+    
+    VolatilityRegime regime = VolatilityRegime.NORMAL
+    if atrPct < 20
+        regime := VolatilityRegime.LOW
+    else if atrPct > 80
+        regime := VolatilityRegime.HIGH
+    
+    regime
+
+//@function Multi-timeframe trend alignment check
+//@param symbol Symbol to check
+//@param tf Timeframe
+//@param fastLen Fast MA length
+//@param slowLen Slow MA length
+//@returns bool true if aligned bullish
+export checkTrendAlignment(string symbol, string tf, int fastLen, int slowLen) =>
+    [fastMA, slowMA] = request.security(symbol, tf, 
+        [ta.sma(close, fastLen), ta.sma(close, slowLen)],
+        lookahead=barmerge.lookahead_off)
+    fastMA > slowMA
+
+//@function Calculates position size based on risk
+//@param equity Account equity
+//@param riskPct Risk percentage (e.g., 2 for 2%)
+//@param entry Entry price
+//@param stopLoss Stop loss price
+//@returns Position size
+export calcPositionSize(float equity, float riskPct, float entry, float stopLoss) =>
+    float riskAmt = equity * (riskPct / 100)
+    float riskPerUnit = math.abs(entry - stopLoss)
+    riskPerUnit > 0 ? riskAmt / riskPerUnit : 0
+
+//@function RSI with dynamic overbought/oversold levels
+//@param src Source
+//@param len Length
+//@param lookback Lookback for dynamic levels
+//@returns IndicatorResult
+export adaptiveRSI(float src, int len, int lookback) =>
+    float rsi = ta.rsi(src, len)
+    float ob = ta.percentile(rsi, lookback, 80)
+    float os = ta.percentile(rsi, lookback, 20)
+    
+    SignalType sig = SignalType.HOLD
+    if rsi > ob
+        sig := SignalType.SELL
+    else if rsi < os
+        sig := SignalType.BUY
+    
+    IndicatorResult.new(value=rsi, upper=ob, lower=os, signal=sig)
+
+// --- Export Methods ---
+
+//@method Adds value to array maintaining fixed size (queue)
+//@param arr Array to modify
+//@param val Value to add
+//@param maxSize Maximum size
+//@returns Modified array
+export method fixedQueue(array<float> arr, float val, int maxSize) =>
+    arr.push(val)
+    while arr.size() > maxSize
+        arr.shift()
+    arr
+
+//@method Calculates linear regression slope
+//@param arr Array of values
+//@returns Slope
+export method linregSlope(array<float> arr) =>
+    int n = arr.size()
+    if n < 2
+        0.0
+    else
+        float sumX = 0.0, sumY = 0.0, sumXY = 0.0, sumX2 = 0.0
+        for i = 0 to n - 1
+            sumX += i
+            sumY += arr.get(i)
+            sumXY += i * arr.get(i)
+            sumX2 += i * i
+        float slope = (n * sumXY - sumX * sumY) / (n * sumX2 - sumX * sumX)
+        slope
+
+// =============================================================================
+// EXAMPLE 4: Using the Library
+// =============================================================================
+//@version=6
+indicator("Library Consumer Demo", overlay=true)
+import "username/ModernLib" as ml
+
+// Use library functions
+ml.IndicatorResult bb = ml.bollingerBands(close, 20, 2.0)
+ml.VolatilityRegime volRegime = ml.detectVolatilityRegime(14)
+bool trendAligned = ml.checkTrendAlignment(syminfo.tickerid, "4H", 50, 200)
+
+// Plot
+plot(bb.value, "Basis", color.blue)
+plot(bb.upper, "Upper", color.red)
+plot(bb.lower, "Lower", color.green)
+
+// Signal
+plotshape(bb.signal == ml.SignalType.BUY, "Buy", shape.triangleup, location.belowbar, color.green)
+plotshape(bb.signal == ml.SignalType.SELL, "Sell", shape.triangledown, location.abovebar, color.red)
+
+// Volatility regime background
+bgcolor(volRegime == ml.VolatilityRegime.HIGH ? color.new(color.red, 80) :
+        volRegime == ml.VolatilityRegime.LOW ? color.new(color.blue, 80) : na)
+
+// =============================================================================
+// EXAMPLE 5: Tile Dashboard (v6 New Feature)
+// =============================================================================
+//@version=6
+indicator("Performance Dashboard Tiles", overlay=true)
+
+// Create tile chart for equity curve
+tile.chart equityChart = tile.chart(
+    "Equity Curve", 
+    "Strategy equity over time",
+    x_format=tile.format.datetime,
+    y_format=tile.format.number
+)
+var tile.chart.plot equityPlot = equityChart.plot("Equity", style=plot.style_line, color=color.blue)
+
+// Create tile table for stats
+tile.table.header_cell h1 = tile.table.header_cell("Metric", tile.format.string)
+tile.table.header_cell h2 = tile.table.header_cell("Value", tile.format.number)
+tile.table statsTable = tile.table("Key Stats", "Strategy performance metrics", headers=[h1, h2])
+
+// Strategy simulation (simple buy & hold for demo)
+var float equity = 10000.0
+var float position = 0.0
+var float entryPrice = 0.0
+
+if barstate.isfirst
+    position := 10000.0 / close
+    entryPrice := close
+else if barstate.isconfirmed
+    equity := position * close
+
+// Update tile chart
+if barstate.isconfirmed
+    equityChart.push_x(time)
+    equityPlot.set_y(equityChart.length() - 1, equity, equity > 10000 ? color.green : color.red)
+
+// Update tile table (on last bar)
+if barstate.islastconfirmedhistory
+    float totalReturn = (equity - 10000) / 10000 * 100
+    float maxDD = 0.0  // Simplified
+    
+    statsTable.cell(0, 0, "Initial Capital")
+    statsTable.cell(1, 0, 10000)
+    statsTable.cell(0, 1, "Final Equity")
+    statsTable.cell(1, 1, equity)
+    statsTable.cell(0, 2, "Total Return %")
+    statsTable.cell(1, 2, totalReturn)
+    statsTable.cell(0, 3, "Max Drawdown %")
+    statsTable.cell(1, 3, maxDD)
+    statsTable.cell(0, 4, "Bars Held")
+    statsTable.cell(1, 4, bar_index)
+
+// =============================================================================
+// EXAMPLE 6: Anti-Repainting Patterns
+// =============================================================================
+//@version=6
+indicator("Anti-Repainting Patterns", overlay=true)
+
+// Pattern 1: Confirmed bar only
+float confirmedClose = barstate.isconfirmed ? close : na
+plot(confirmedClose, "Confirmed Close", color.blue, 2)
+
+// Pattern 2: HTF data with lookahead_off
+float htfClose = request.security(syminfo.tickerid, "1D", close, 
+    lookahead=barmerge.lookahead_off)
+plot(htfClose, "HTF Close (No Repaint)", color.orange, 2)
+
+// Pattern 3: varip for realtime high/low without rollback
+varip float realtimeHigh = na
+varip float realtimeLow = na
+
+if barstate.isrealtime
+    realtimeHigh := math.max(realtimeHigh, high)
+    realtimeLow := math.min(realtimeLow, low)
+else
+    realtimeHigh := high
+    realtimeLow := low
+
+plot(realtimeHigh, "Realtime High (No Rollback)", color.green, 1, plot.style_stepline)
+plot(realtimeLow, "Realtime Low (No Rollback)", color.red, 1, plot.style_stepline)
+
+// Pattern 4: Historical reference only on global scope
+// WRONG: if condition; x := close; endif; plot(x[1])
+// CORRECT:
+float globalClose = close  // Global scope
+if barstate.isconfirmed
+    // Use globalClose[1] safely here
+    float prevClose = globalClose[1]
+
+// Pattern 5: Strategy calc_on_every_tick=false (default in v6)
+strategy("No Repaint Strategy", calc_on_every_tick=false)
+// This ensures strategy only calculates on bar close
+
+// =============================================================================
+// EXAMPLE 7: Advanced Array/Matrix Operations
+// =============================================================================
+//@version=6
+indicator("Advanced Collections Demo")
+
+// --- Array of UDTs ---
+type PriceLevel
+    float price
+    int touches
+    bool isSupport
+    int lastTouchBar
+
+var array<PriceLevel> levels = array.new<PriceLevel>()
+
+// Detect and store levels
+float pivotH = ta.pivothigh(10, 10)
+float pivotL = ta.pivotlow(10, 10)
+
+if not na(pivotH)
+    // Check if level exists (within 0.1%)
+    bool exists = false
+    for lvl in levels
+        if math.abs(lvl.price - pivotH) / pivotH < 0.001
+            lvl.touches += 1
+            lvl.lastTouchBar := bar_index
+            exists := true
+            break
+    
+    if not exists
+        PriceLevel newLevel = PriceLevel.new(price=pivotH, touches=1, isSupport=false, lastTouchBar=bar_index)
+        levels.push(newLevel)
+
+if not na(pivotL)
+    bool exists = false
+    for lvl in levels
+        if math.abs(lvl.price - pivotL) / pivotL < 0.001
+            lvl.touches += 1
+            lvl.lastTouchBar := bar_index
+            exists := true
+            break
+    
+    if not exists
+        PriceLevel newLevel = PriceLevel.new(price=pivotL, touches=1, isSupport=true, lastTouchBar=bar_index)
+        levels.push(newLevel)
+
+// Draw strong levels (touched 3+ times)
+for lvl in levels
+    if lvl.touches >= 3
+        line.new(bar_index - 500, lvl.price, bar_index, lvl.price,
+            color=lvl.isSupport ? color.green : color.red,
+            style=line.style_dashed, width=1, extend=extend.right)
+
+// --- Matrix for Correlation ---
+// Store last 100 returns for 5 symbols
+var matrix<float> returnsMatrix = matrix.new<float>(5, 100, 0.0)
+string[] symbols = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "ADAUSDT"]
+
+// Update matrix (simplified - in practice use request.security)
+if barstate.isconfirmed and bar_index > 1
+    for i = 0 to 4
+        float ret = (close - close[1]) / close[1]  // Same for all in demo
+        returnsMatrix.set(i, bar_index % 100, ret)
+
+// Calculate correlation on last bar
+if barstate.islastconfirmedhistory
+    // Correlation between first two symbols
+    array<float> sym1Returns = returnsMatrix.get_row(0)
+    array<float> sym2Returns = returnsMatrix.get_row(1)
+    float corr = sym1Returns.corr(sym2Returns)  // Hypothetical method
+    // Note: corr() not built-in, would need custom implementation
+
+// --- Map for Session Statistics ---
+enum Session
+    ASIA
+    LONDON
+    NY
+
+map<Session, float> sessionVolatility = map.new<Session, float>()
+map<Session, int> sessionTrades = map.new<Session, int>()
+
+// Determine current session
+int hour = hour(time, "UTC")
+Session currentSession = Session.ASIA
+if hour >= 8 and hour < 16
+    currentSession := Session.LONDON
+else if hour >= 13 and hour < 21
+    currentSession := Session.NY
+
+// Track volatility per session
+float range = high - low
+float existingVol = sessionVolatility.get(currentSession, 0.0)
+sessionVolatility.put(currentSession, existingVol + range)
+
+// Display session stats
+if barstate.islastconfirmedhistory
+    for [sess, vol] in sessionVolatility
+        label.new(bar_index, high, sess + " Vol: " + str.tostring(vol, "#.##"),
+            yloc=yloc.abovebar, size=size.tiny)
+
+// =============================================================================
+// EXAMPLE 8: Custom Methods for Clean Code
+// =============================================================================
+//@version=6
+indicator("Custom Methods Demo", overlay=true)
+
+// --- Method: Moving Average Ribbon ---
+method maRibbon(array<float> srcArray, int startLen, int endLen, int step) =>
+    array<float> mas = array.new<float>()
+    for len = startLen to endLen by step
+        float ma = ta.sma(srcArray.last(), len)  // Simplified
+        mas.push(ma)
+    mas
+
+// --- Method: Trend Strength ---
+method trendStrength(float src, int len) =>
+    float adx = ta.adx(len)
+    float rsi = ta.rsi(src, len)
+    [diPlus, diMinus] = ta.dmi(len, len)
+    
+    float strength = 0.0
+    if adx > 25
+        strength := math.abs(diPlus - diMinus) / 100 * adx
+    strength
+
+// --- Method: Risk/Reward Calculation ---
+method riskReward(float entry, float sl, float tp) =>
+    float risk = math.abs(entry - sl)
+    float reward = math.abs(tp - entry)
+    risk > 0 ? reward / risk : 0
+
+// --- Usage ---
+var array<float> closeArray = array.new<float>(100)
+closeArray.push(close)
+if closeArray.size() > 100
+    closeArray.shift()
+
+float strength = closeArray.trendStrength(14)
+float rr = close.riskReward(close, close * 0.98, close * 1.04)
+
+plot(strength, "Trend Strength", color.purple, display=display.pane)
+plot(rr, "Risk/Reward", color.orange, display=display.pane)
+
+// =============================================================================
+// EXAMPLE 9: Complete Trading System Template
+// =============================================================================
+//@version=6
+strategy("Complete Trading System Template", overlay=true,
+    initial_capital=10000, currency=currency.USD,
+    commission_type=strategy.commission.percent, commission_value=0.04,
+    default_qty_type=strategy.percent_of_equity, default_qty_value=10,
+    pyramiding=3, calc_on_every_tick=false)
+
+// ============ CONFIGURATION ============
+grp_trend = "Trend Filter"
+trendLen = input.int(200, "Trend MA Length", group=grp_trend)
+useTrendFilter = input.bool(true, "Use Trend Filter", group=grp_trend)
+
+grp_entry = "Entry Signals"
+entryLen = input.int(20, "Entry Length", group=grp_entry)
+entryMult = input.float(2.0, "Entry ATR Mult", group=grp_entry)
+
+grp_exit = "Exit Management"
+useTP = input.bool(true, "Use Take Profit", group=grp_exit)
+tpMult = input.float(2.0, "TP ATR Mult", group=grp_exit)
+useSL = input.bool(true, "Use Stop Loss", group=grp_exit)
+slMult = input.float(1.5, "SL ATR Mult", group=grp_exit)
+useTrail = input.bool(true, "Use Trailing Stop", group=grp_exit)
+trailMult = input.float(1.0, "Trail ATR Mult", group=grp_exit)
+
+grp_risk = "Risk Management"
+riskPct = input.float(1.0, "Risk Per Trade %", minval=0.1, maxval=5.0, group=grp_risk)
+maxPositions = input.int(3, "Max Concurrent Positions", minval=1, group=grp_risk)
+
+// ============ INDICATORS ============
+float atr = ta.atr(14)
+float trendMA = ta.sma(close, trendLen)
+bool uptrend = close > trendMA
+bool downtrend = close < trendMA
+
+// Entry signals (Donchian channels)
+float upper = ta.highest(high, entryLen)
+float lower = ta.lowest(low, entryLen)
+bool longEntry = close > upper[1] and (not useTrendFilter or uptrend)
+bool shortEntry = close < lower[1] and (not useTrendFilter or downtrend)
+
+// ============ POSITION SIZING ============
+float calcPositionSize(float entry, float stop) =>
+    float riskAmt = strategy.equity * (riskPct / 100)
+    float riskPerUnit = math.abs(entry - stop)
+    riskPerUnit > 0 ? riskAmt / riskPerUnit : 0
+
+// ============ STATE ============
+type PositionInfo
+    string id
+    string side
+    float entryPrice
+    float stopLoss
+    float takeProfit
+    float trailPrice
+    float qty
+    int entryBar
+
+var array<PositionInfo> positions = array.new<PositionInfo>()
+var int positionCounter = 0
+
+// ============ ENTRY LOGIC ============
+if longEntry and positions.size() < maxPositions and strategy.position_size >= 0
+    positionCounter += 1
+    float entry = close
+    float sl = useSL ? entry - atr * slMult : na
+    float tp = useTP ? entry + atr * tpMult : na
+    float trail = useTrail ? entry : na
+    float qty = calcPositionSize(entry, sl)
+    
+    if qty > 0
+        PositionInfo pos = PositionInfo.new(
+            id = "L_" + str.tostring(positionCounter),
+            side = "long",
+            entryPrice = entry,
+            stopLoss = sl,
+            takeProfit = tp,
+            trailPrice = trail,
+            qty = qty,
+            entryBar = bar_index
+        )
+        positions.push(pos)
+        strategy.entry(pos.id, strategy.long, qty=qty)
+
+if shortEntry and positions.size() < maxPositions and strategy.position_size <= 0
+    positionCounter += 1
+    float entry = close
+    float sl = useSL ? entry + atr * slMult : na
+    float tp = useTP ? entry - atr * tpMult : na
+    float trail = useTrail ? entry : na
+    float qty = calcPositionSize(entry, sl)
+    
+    if qty > 0
+        PositionInfo pos = PositionInfo.new(
+            id = "S_" + str.tostring(positionCounter),
+            side = "short",
+            entryPrice = entry,
+            stopLoss = sl,
+            takeProfit = tp,
+            trailPrice = trail,
+            qty = qty,
+            entryBar = bar_index
+        )
+        positions.push(pos)
+        strategy.entry(pos.id, strategy.short, qty=qty)
+
+// ============ EXIT MANAGEMENT ============
+for [i, pos] in positions
+    if pos.side == "long"
+        // Update trailing stop
+        if useTrail and high > pos.trailPrice
+            pos.trailPrice := high - atr * trailMult
+        
+        // Check exits
+        bool exitSL = useSL and low <= pos.stopLoss
+        bool exitTP = useTP and high >= pos.takeProfit
+        bool exitTrail = useTrail and close <= pos.trailPrice
+        
+        if exitSL or exitTP or exitTrail
+            string reason = exitSL ? "SL" : exitTP ? "TP" : "Trail"
+            strategy.close(pos.id, comment=pos.id + "_" + reason)
+            pos.side := "closed"
+    
+    else if pos.side == "short"
+        if useTrail and low < pos.trailPrice
+            pos.trailPrice := low + atr * trailMult
+        
+        bool exitSL = useSL and high >= pos.stopLoss
+        bool exitTP = useTP and low <= pos.takeProfit
+        bool exitTrail = useTrail and close >= pos.trailPrice
+        
+        if exitSL or exitTP or exitTrail
+            string reason = exitSL ? "SL" : exitTP ? "TP" : "Trail"
+            strategy.close(pos.id, comment=pos.id + "_" + reason)
+            pos.side := "closed"
+
+// Cleanup closed positions
+// (Create new array with only open positions)
+array<PositionInfo> openPositions = array.new<PositionInfo>()
+for pos in positions
+    if pos.side != "closed"
+        openPositions.push(pos)
+positions := openPositions
+
+// ============ VISUALS ============
+plot(trendMA, "Trend MA", color.gray, 1)
+plot(upper, "Upper Donchian", color.green, 1)
+plot(lower, "Lower Donchian", color.red, 1)
+
+plotshape(longEntry, "Long Entry", shape.triangleup, location.belowbar, color.green, size=size.small)
+plotshape(shortEntry, "Short Entry", shape.triangledown, location.abovebar, color.red, size=size.small)
+
+// Draw stops for open positions
+for pos in positions
+    if pos.side == "long"
+        line.new(pos.entryBar, pos.stopLoss, bar_index, pos.stopLoss, color=color.red, style=line.style_dashed)
+        if not na(pos.takeProfit)
+            line.new(pos.entryBar, pos.takeProfit, bar_index, pos.takeProfit, color=color.green, style=line.style_dashed)
+    else if pos.side == "short"
+        line.new(pos.entryBar, pos.stopLoss, bar_index, pos.stopLoss, color=color.red, style=line.style_dashed)
+        if not na(pos.takeProfit)
+            line.new(pos.entryBar, pos.takeProfit, bar_index, pos.takeProfit, color=color.green, style=line.style_dashed)
+
+// ============ ALERTS ============
+alertcondition(longEntry, "Long Entry", "Long entry signal")
+alertcondition(shortEntry, "Short Entry", "Short entry signal")
+
+// =============================================================================
+// END OF EXAMPLES
+// =============================================================================
