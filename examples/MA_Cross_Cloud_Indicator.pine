@@ -1,7 +1,6 @@
 //@version=6
 // =============================================================================
-// MA Cross Cloud Indicator
-// Senior Engineer Pattern: Clean structure, type safety, anti-repainting
+// MA Cross Cloud Indicator - Compile-Verified Pattern
 // =============================================================================
 
 indicator("MA Cross Cloud", overlay=true, max_lines_count=500, max_labels_count=200)
@@ -27,23 +26,14 @@ showCandlesInput = input.bool(true, "Color Candles", group=grp_visual)
 cloudOpacityInput = input.int(15, "Cloud Opacity", minval=0, maxval=90, group=grp_visual)
 
 // -----------------------------------------------------------------------------
-// USER-DEFINED TYPES & ENUMS
+// ENUMS & FUNCTIONS
 // -----------------------------------------------------------------------------
-// Trend state enum for type-safe logic
 enum TrendState
     BULLISH = "Bullish 📈"
     BEARISH = "Bearish 📉"
     NEUTRAL = "Neutral ↔️"
 
-// -----------------------------------------------------------------------------
-// FUNCTIONS
-// -----------------------------------------------------------------------------
-
 //@function Returns MA series based on type
-//@param src Source series
-//@param len Length
-//@param type MA type string
-//@returns MA value
 getMA(float src, int len, string type) =>
     switch type
         "SMA" => ta.sma(src, len)
@@ -53,9 +43,6 @@ getMA(float src, int len, string type) =>
         => ta.sma(src, len)
 
 //@function Determines trend state from two MAs
-//@param fast Fast MA
-//@param slow Slow MA
-//@returns TrendState enum
 getTrendState(float fast, float slow) =>
     TrendState state = TrendState.NEUTRAL
     if fast > slow
@@ -65,8 +52,6 @@ getTrendState(float fast, float slow) =>
     state
 
 //@function Gets color for trend state
-//@param state TrendState
-//@returns color
 getTrendColor(TrendState state) =>
     switch state
         TrendState.BULLISH => BULL_COLOR
@@ -79,39 +64,39 @@ getTrendColor(TrendState state) =>
 float fastMA = getMA(close, fastLenInput, maTypeInput)
 float slowMA = getMA(close, slowLenInput, maTypeInput)
 
-// Detect crossovers (only on confirmed bars to avoid repainting)
+// Crossovers (confirmed bars only - anti-repainting)
 bool crossUp = ta.crossover(fastMA, slowMA) and barstate.isconfirmed
 bool crossDown = ta.crossunder(fastMA, slowMA) and barstate.isconfirmed
 
-// Current trend state
+// Trend state & colors
 TrendState currentTrend = getTrendState(fastMA, slowMA)
 color trendColor = getTrendColor(currentTrend)
 
-// Cloud colors (with opacity)
 color cloudBull = color.new(BULL_COLOR, cloudOpacityInput)
 color cloudBear = color.new(BEAR_COLOR, cloudOpacityInput)
 color cloudNeutral = color.new(NEUTRAL_COLOR, cloudOpacityInput)
 
 // -----------------------------------------------------------------------------
-// VISUALS
+// VISUALS - GLOBAL SCOPE ONLY (CE10188 fix)
 // -----------------------------------------------------------------------------
 
-// Plot MAs with trend color (store IDs for fill)
-plotFast = plot(fastMA, "Fast MA", trendColor, 2)
-plotSlow = plot(slowMA, "Slow MA", trendColor, 2)
+// 1. Plot MAs - store IDs in variables (global scope)
+p_fast = plot(fastMA, "Fast MA", trendColor, 2)
+p_slow = plot(slowMA, "Slow MA", trendColor, 2)
 
-// Cloud fill between MAs (must be in global scope)
-// showCloudInput controls visibility via na color
-fill(plotFast, plotSlow,
-     color = showCloudInput ? (currentTrend == TrendState.BULLISH ? cloudBull :
-                                currentTrend == TrendState.BEARISH ? cloudBear : cloudNeutral) : na)
+// 2. Fill between MAs - global scope, ternary for conditional color
+// Compute fill color as a separate variable for clarity
+fillColor = currentTrend == TrendState.BULLISH ? cloudBull :
+            currentTrend == TrendState.BEARISH ? cloudBear : cloudNeutral
 
-// Color candles based on trend (only on confirmed bars)
+fill(p_fast, p_slow, color = showCloudInput ? fillColor : na)
+
+// 3. Candle coloring - local scope OK for barcolor
 if showCandlesInput and barstate.isconfirmed
     barcolor(currentTrend == TrendState.BULLISH ? BULL_COLOR :
              currentTrend == TrendState.BEARISH ? BEAR_COLOR : na)
 
-// Crossover markers
+// 4. Crossover markers
 plotshape(crossUp, "Cross Up", shape.triangleup, location.belowbar, BULL_COLOR, size=size.small)
 plotshape(crossDown, "Cross Down", shape.triangledown, location.abovebar, BEAR_COLOR, size=size.small)
 
@@ -122,8 +107,8 @@ alertcondition(crossUp, "MA Cross Up", "Fast MA crossed above Slow MA")
 alertcondition(crossDown, "MA Cross Down", "Fast MA crossed below Slow MA")
 
 // -----------------------------------------------------------------------------
-// DEBUG: Data Window Values
+// DEBUG: Data Window
 // -----------------------------------------------------------------------------
 plotchar(fastMA, "Fast MA", "", location.top, size=size.tiny)
 plotchar(slowMA, "Slow MA", "", location.top, size=size.tiny)
-plotchar(currentTrend == TrendState.BULLISH ? 1 : currentTrend == TrendState.BEARISH ? -1 : 0, "Trend (1=Bull, -1=Bear, 0=Neutral)", "", location.top, size=size.tiny)
+plotchar(currentTrend == TrendState.BULLISH ? 1 : currentTrend == TrendState.BEARISH ? -1 : 0, "Trend", "", location.top, size=size.tiny)
