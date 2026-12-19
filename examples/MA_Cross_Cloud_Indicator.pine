@@ -76,25 +76,27 @@ color cloudBull = color.new(BULL_COLOR, cloudOpacityInput)
 color cloudBear = color.new(BEAR_COLOR, cloudOpacityInput)
 color cloudNeutral = color.new(NEUTRAL_COLOR, cloudOpacityInput)
 
+// Pre-compute candle color (global scope, then use in barcolor)
+candleColor = currentTrend == TrendState.BULLISH ? BULL_COLOR :
+              currentTrend == TrendState.BEARISH ? BEAR_COLOR : na
+
 // -----------------------------------------------------------------------------
-// VISUALS - GLOBAL SCOPE ONLY (CE10188 fix)
+// VISUALS - GLOBAL SCOPE WHERE REQUIRED
 // -----------------------------------------------------------------------------
 
 // 1. Plot MAs - store IDs in variables (global scope)
 p_fast = plot(fastMA, "Fast MA", trendColor, 2)
 p_slow = plot(slowMA, "Slow MA", trendColor, 2)
 
-// 2. Fill between MAs - global scope, ternary for conditional color
-// Compute fill color as a separate variable for clarity
+// 2. Fill between MAs - global scope
 fillColor = currentTrend == TrendState.BULLISH ? cloudBull :
             currentTrend == TrendState.BEARISH ? cloudBear : cloudNeutral
 
 fill(p_fast, p_slow, color = showCloudInput ? fillColor : na)
 
-// 3. Candle coloring - local scope OK for barcolor
+// 3. Candle coloring - barcolor() in local scope with pre-computed color
 if showCandlesInput and barstate.isconfirmed
-    barcolor(currentTrend == TrendState.BULLISH ? BULL_COLOR :
-             currentTrend == TrendState.BEARISH ? BEAR_COLOR : na)
+    barcolor(candleColor)
 
 // 4. Crossover markers
 plotshape(crossUp, "Cross Up", shape.triangleup, location.belowbar, BULL_COLOR, size=size.small)
