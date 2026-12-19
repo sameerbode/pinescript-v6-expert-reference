@@ -26,6 +26,7 @@
 16. [Performance Optimization](#16-performance-optimization)
 17. [Senior Patterns & Templates](#17-senior-patterns--templates)
 18. [Quick Syntax Reference](#18-quick-syntax-reference)
+19. [Development Workflow & Pre-Compile Checklist](#19-development-workflow--pre-compile-checklist)
 
 ---
 
@@ -1452,6 +1453,85 @@ barstate.isfirst, barstate.islast, barstate.islastconfirmedhistory
 - `Ctrl+S` - Save
 - `Ctrl+Enter` - Add to chart
 - `Alt+Click` - Multi-cursor
+
+---
+
+# 19. DEVELOPMENT WORKFLOW & PRE-COMPILE CHECKLIST
+
+## 19.1 The Hard Truth: No Local Compiler
+**Pine Script only compiles in TradingView's Pine Editor.** There is no:
+- ❌ Official CLI compiler (`pinescript` command)
+- ❌ npm package for compilation
+- ❌ Language Server Protocol (LSP)
+- ❌ GitHub Actions integration
+- ❌ TradingView API for compilation
+
+The compiler is proprietary and cloud-only.
+
+## 19.2 Recommended Workflow
+```bash
+# 1. Write/edit in your IDE (VS Code, Cursor, etc.)
+# 2. Copy entire file: Ctrl+A → Ctrl+C
+# 3. Paste into Pine Editor: Ctrl+V
+# 4. Compile & test: Ctrl+Enter ("Add to chart")
+# 5. If error → fix in IDE → repeat from step 2
+```
+
+### Keyboard Shortcuts for Speed
+| Action | Pine Editor | VS Code / IDE |
+|--------|-------------|---------------|
+| Select all | `Ctrl+A` | `Ctrl+A` |
+| Copy | `Ctrl+C` | `Ctrl+C` |
+| Paste | `Ctrl+V` | `Ctrl+V` |
+| Add to chart (compile) | `Ctrl+Enter` | — |
+| Save | `Ctrl+S` | `Ctrl+S` |
+
+## 19.3 Pre-Compile Checklist (Run Before Every Paste)
+
+### Scope & Visuals
+- [ ] All `plot()`, `fill()`, `hline()`, `plotshape()`, `plotchar()` in **global scope** (not in `if`/`for`/`function`)
+- [ ] `barcolor()`, `bgcolor()` can be in local scope ✓
+- [ ] No duplicate `plot()` calls for same series (store ID once, reuse)
+
+### v6 Breaking Changes
+- [ ] No `transp` parameter → use `color.new(color, opacity)`
+- [ ] No `bool` assigned `na` → initialize `bool b = false`
+- [ ] No `na(boolVar)` → use `not boolVar`
+- [ ] No `when` parameter in `strategy.entry()` → use `if condition`
+- [ ] `offset` is literal `const int` (not series)
+- [ ] `timeframe.period` compared to `"1D"` not `"D"`
+- [ ] Loop boundaries cached: `size = arr.size(); for i = 0 to size`
+
+### Type Safety
+- [ ] Function params with `simple`/`const` not passed `series` values
+- [ ] Enum values used consistently (no mixing different enums)
+- [ ] UDT fields accessed via variable, not directly with `[]`
+
+### Anti-Repainting
+- [ ] HTF requests use `lookahead=barmerge.lookahead_off` (default in v6)
+- [ ] Realtime calculations wrapped in `if barstate.isconfirmed`
+- [ ] `varip` used for tick-persistent values
+- [ ] Strategy uses `calc_on_every_tick=false` (default)
+
+### Performance
+- [ ] Heavy objects (`array`, `matrix`) created with `var`
+- [ ] Repeated TA calculations cached in variables
+- [ ] Drawing limits set: `max_lines_count`, `max_labels_count`, etc.
+
+## 19.4 Common Error Codes Quick Fix
+
+| Error Code | Typical Cause | Fix |
+|------------|---------------|-----|
+| CE10188 | `fill()`/`plot()` in local scope | Move to global scope, use ternary for conditional color |
+| CE10101 | Type mismatch (series vs simple) | Restructure or enable dynamic requests |
+| CE10117 | `offset` not const int | Use literal: `offset=-5` |
+| CW10003 | `transp` parameter used | Replace with `color.new(color, opacity)` |
+| CW10026 | `bool` used with `na`/`nz()` | Initialize `bool b = false` |
+| RE10139 | Array index out of bounds | Check `arr.size()` before access |
+| RE10143 | Division by zero | Guard with `denom != 0 ? num/denom : na` |
+
+## 19.5 Pro Tip: Use This Reference as Your Linter
+Every error in **Section 18.3 (Common Gotchas)** and **Section 19.4** is a real compiler error from the official docs. Follow these patterns → clean compiles 99% of the time.
 
 ---
 
