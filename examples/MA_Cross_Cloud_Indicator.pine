@@ -96,15 +96,15 @@ color cloudNeutral = color.new(NEUTRAL_COLOR, cloudOpacityInput)
 // VISUALS
 // -----------------------------------------------------------------------------
 
-// Plot MAs with trend color
-plot(fastMA, "Fast MA", trendColor, 2)
-plot(slowMA, "Slow MA", trendColor, 2)
+// Plot MAs with trend color (store IDs for fill)
+plotFast = plot(fastMA, "Fast MA", trendColor, 2)
+plotSlow = plot(slowMA, "Slow MA", trendColor, 2)
 
-// Cloud fill between MAs
-if showCloudInput
-    fill(plot(fastMA, "Fast MA", trendColor, 2), plot(slowMA, "Slow MA", trendColor, 2),
-         color = currentTrend == TrendState.BULLISH ? cloudBull :
-                 currentTrend == TrendState.BEARISH ? cloudBear : cloudNeutral)
+// Cloud fill between MAs (must be in global scope)
+// showCloudInput controls visibility via na color
+fill(plotFast, plotSlow,
+     color = showCloudInput ? (currentTrend == TrendState.BULLISH ? cloudBull :
+                                currentTrend == TrendState.BEARISH ? cloudBear : cloudNeutral) : na)
 
 // Color candles based on trend (only on confirmed bars)
 if showCandlesInput and barstate.isconfirmed
